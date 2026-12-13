@@ -86,12 +86,16 @@ def build_prompt_text(
     system_prompt: str,
     user_prompt: str,
     enable_thinking: bool,
+    messages_so_far: list[dict]
 ) -> str:
-    messages = []
-    if system_prompt:
-        messages.append({"role": "system", "content": system_prompt})
-    messages.append({"role": "user", "content": user_prompt})
-
+    if messages_so_far:
+        messages = messages_so_far
+    else:
+        messages = []
+        if system_prompt:
+            messages.append([{"role": "system", "content": system_prompt}])
+        messages.append([{"role": "user", "content": user_prompt}])
+    print("messages: ", messages)
     if getattr(tokenizer, "chat_template", None):
         try:
             return tokenizer.apply_chat_template(
@@ -148,9 +152,10 @@ def run_prompt(
     args: argparse.Namespace,
     user_prompt: str,
     has_adapter: bool,
+    user_history: list[dict],
 ) -> None:
     prompt_text = build_prompt_text(
-        tokenizer, args.system_prompt, user_prompt, args.enable_thinking
+        tokenizer, args.system_prompt, user_prompt, args.enable_thinking, user_history
     )
 
     if args.compare and has_adapter:
@@ -167,6 +172,7 @@ def run_prompt(
     )
     label = "Fine-Tuned (LoRA)" if has_adapter else "Model"
     print(f"\n[{label}] ({n_tok} tokens in {elapsed:.2f}s, {n_tok / max(elapsed, 1e-6):.2f} tok/s)")
+    user_history.append({"role": "assistant", "content": text})
     print(text)
 
 
@@ -207,6 +213,8 @@ def main() -> None:
         return
 
     print("\nInteractive CPU inference ready. Type 'exit' or 'quit' to stop.")
+    # Start the user history with system prompt to avoid re-setting it in every turn
+    user_history: list[dict] = [{"role": "system", "content": "You are a concise, accurate Linux and ML infrastructure assistant."}]
     while True:
         try:
             user_prompt = input("\nYou> ").strip()
@@ -215,7 +223,8 @@ def main() -> None:
             break
         if not user_prompt or user_prompt.lower() in {"exit", "quit"}:
             break
-        run_prompt(model, tokenizer, args, user_prompt, has_adapter)
+        user_history.append({"role": "user", "content": user_prompt})
+        run_prompt(model, tokenizer, args, user_prompt, has_adapter, user_history)
 
 
 if __name__ == "__main__":
