@@ -175,8 +175,10 @@ def parse_args() -> argparse.Namespace:
 
 
 def configure_cpu_threads(num_threads: int) -> None:
+    # Cap threads at physical cores; hyperthreads cause cache contention on dense matmuls.
     os.environ.setdefault("OMP_NUM_THREADS", str(num_threads))
     os.environ.setdefault("MKL_NUM_THREADS", str(num_threads))
+    # Prevent Rust tokenizer worker pools from competing with PyTorch's OpenMP threads.
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
     torch.set_num_threads(num_threads)
 
@@ -272,8 +274,10 @@ def main() -> None:
     args = parse_args()
     configure_cpu_threads(args.num_threads)
 
+    # Broadwell Xeon lacks AVX512-BF16/AMX, so FP32 runs faster than emulated BF16 on AVX2/FMA.
     dtype = torch.bfloat16 if args.dtype == "bfloat16" else torch.float32
     use_grad_ckpt = not args.no_gradient_checkpointing
+    # Default attention-only targets keep CPU backward FLOPs and optimizer state small.
     target_modules = [m.strip() for m in args.target_modules.split(",") if m.strip()]
 
     print("=== CPU LoRA Fine-Tuning Configuration ===")
@@ -293,6 +297,7 @@ def main() -> None:
         tokenizer = AutoTokenizer.from_pretrained(args.model_id)
         if tokenizer.pad_token is None:
             tokenizer.pad_token = tokenizer.eos_token
+        # Causal LM SFT expects right-padding so labels stay aligned with token positions.
         tokenizer.padding_side = "right"
 
         model = AutoModelForCausalLM.from_pretrained(
@@ -312,6 +317,7 @@ def main() -> None:
         sys.exit(1)
 
     if use_grad_ckpt:
+        # KV caching conflicts with activation recomputation during gradient checkpointing.
         model.config.use_cache = False
 
     raw_ds = load_raw_dataset(args.dataset, args.dataset_split, args.max_samples)
@@ -343,6 +349,7 @@ def main() -> None:
         fp16=False,
         bf16=(args.dtype == "bfloat16"),
         gradient_checkpointing=use_grad_ckpt,
+        # Page-locked host memory only accelerates CPU->GPU DMA and wastes RAM on CPU-only runs.
         dataloader_pin_memory=False,
         logging_steps=args.logging_steps,
         save_strategy="steps" if args.max_steps > 0 else "epoch",
@@ -352,6 +359,7 @@ def main() -> None:
         seed=args.seed,
     )
     if use_grad_ckpt:
+        # Non-reentrant checkpointing ensures gradients flow into LoRA layers when base weights are frozen.
         sft_kwargs["gradient_checkpointing_kwargs"] = {"use_reentrant": False}
 
     sft_config = SFTConfig(**sft_kwargs)

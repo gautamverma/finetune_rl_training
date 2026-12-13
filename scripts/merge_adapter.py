@@ -58,6 +58,7 @@ def main() -> None:
     save_dtype = dtype_map[args.dtype]
 
     print(f"Loading base model '{args.model_id}' on CPU...")
+    # Load in FP32 so W + (alpha/r) * (B @ A) merges without FP16 rounding loss.
     base_model = AutoModelForCausalLM.from_pretrained(
         args.model_id,
         dtype=torch.float32,
@@ -71,6 +72,7 @@ def main() -> None:
     print("Merging adapter weights into base model...")
     merged_model = peft_model.merge_and_unload()
     if save_dtype != torch.float32:
+        # Downcast only after merging to halve disk footprint (~3.4 GB FP16) for GGUF conversion.
         merged_model = merged_model.to(dtype=save_dtype)
 
     out_path = Path(args.output_dir)

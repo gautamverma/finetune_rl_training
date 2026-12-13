@@ -132,6 +132,7 @@ def generate_once(
         gen_kwargs.update(do_sample=False)
 
     start = time.perf_counter()
+    # inference_mode disables autograd and version tracking for lower CPU latency and RAM.
     with torch.inference_mode():
         output_ids = model.generate(**inputs, **gen_kwargs)
     elapsed = time.perf_counter() - start
@@ -153,6 +154,7 @@ def run_prompt(
     )
 
     if args.compare and has_adapter:
+        # Temporarily bypass LoRA weights to benchmark the base model without loading a second 7 GB copy.
         with model.disable_adapter():
             base_text, base_n, base_t = generate_once(
                 model, tokenizer, prompt_text, args.max_new_tokens, args.temperature
@@ -170,16 +172,19 @@ def run_prompt(
 
 def main() -> None:
     args = parse_args()
+    # Match physical Xeon cores; hyperthreads add cache contention on dense CPU GEMMs.
     os.environ.setdefault("OMP_NUM_THREADS", str(args.num_threads))
     os.environ.setdefault("MKL_NUM_THREADS", str(args.num_threads))
     torch.set_num_threads(args.num_threads)
 
+    # FP32 avoids slow emulated BF16 on Broadwell Xeon (AVX2/FMA only, no AVX512-BF16/AMX).
     dtype = torch.bfloat16 if args.dtype == "bfloat16" else torch.float32
     print(
         f"Loading model '{args.model_id}' on CPU "
         f"({args.dtype}, {torch.get_num_threads()} threads, thinking={args.enable_thinking})..."
     )
 
+    # Prefer adapter_dir so any tokenizer or chat-template updates saved during training are reused.
     tokenizer_source = args.adapter_dir if args.adapter_dir else args.model_id
     tokenizer = AutoTokenizer.from_pretrained(tokenizer_source)
     if tokenizer.pad_token is None:
