@@ -7,10 +7,22 @@ import argparse
 import os
 import time
 
+def _configure_env_thread_early(argv : list[str] | None = None) -> None:
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--num-threads", type=int, default=min(14, os.cpu_count() or 4))
+    known, _ = pre.parse_known_args(argv)
+    os.environ.setdefault("OMP_NUM_THREADS", str(known.num_threads))
+    os.environ.setdefault("MKL_NUM_THREADS", str(known.num_threads))
+    # Prevent Rust tokenizer worker pools from competing with PyTorch's OpenMP threads.
+    os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+
+if __name__ == '__main__':
+    _configure_env_thread_early()
+
+# Import the torch after setting up the thread
 import torch
 from peft import PeftModel
 from transformers import AutoModelForCausalLM, AutoTokenizer
-
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -178,9 +190,6 @@ def run_prompt(
 
 def main() -> None:
     args = parse_args()
-    # Match physical Xeon cores; hyperthreads add cache contention on dense CPU GEMMs.
-    os.environ.setdefault("OMP_NUM_THREADS", str(args.num_threads))
-    os.environ.setdefault("MKL_NUM_THREADS", str(args.num_threads))
     torch.set_num_threads(args.num_threads)
 
     # FP32 avoids slow emulated BF16 on Broadwell Xeon (AVX2/FMA only, no AVX512-BF16/AMX).

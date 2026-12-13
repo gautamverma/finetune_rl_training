@@ -184,12 +184,12 @@ These 6 limitations are **intentionally left unfixed** right now—fixing them i
 ### 2. Interactive REPL in `infer.py` is single-turn
 - **Why it matters:** In interactive mode, if you ask a follow-up ("Can you make that shorter?"), the model has no memory of your previous turn.
 - **Where in code:** [infer.py](../scripts/infer.py#L210-L218) calls `run_prompt()` -> `build_prompt_text()`, which creates a brand-new `[system, user]` list on every loop iteration.
-- **Verified fix:** Keep `history = [{"role": "system", "content": args.system_prompt}]` outside the `while True` loop, append `{"role": "user", "content": user_prompt}` before generating, append `{"role": "assistant", "content": text}` after generating, and clear `history` when the user types `/reset`.
+- **Verified fix:** Keep `history = [{"role": "system", "content": args.system_prompt}]` outside the `while True` loop, append `{"role": "user", "content": user_prompt}` before generating, append `{"role": "assistant", "content": text}` after generating, and clear `history` when the user types `/reset`. -- COMPLETED
 
 ### 3. `OMP_NUM_THREADS` and `MKL_NUM_THREADS` are set *after* `import torch`
 - **Why it matters:** Low-level C++ threading libraries (OpenMP / Intel MKL) read `OMP_NUM_THREADS` and `MKL_NUM_THREADS` **at the moment `import torch` runs**. Setting them inside `main()` is too late for those libraries (only `torch.set_num_threads()` takes effect afterward).
 - **Where in code:** [train_lora.py](../scripts/train_lora.py#L16) imports `torch` before [line 179](../scripts/train_lora.py#L179) sets env vars; same in [infer.py](../scripts/infer.py#L10) vs [line 176](../scripts/infer.py#L176).
-- **Verified fix:** Parse `--num-threads` (using a small pre-parser or `os.environ`) and set `OMP_NUM_THREADS`/`MKL_NUM_THREADS` **before** `import torch`, or export them in the shell command (`OMP_NUM_THREADS=14 MKL_NUM_THREADS=14 python scripts/train_lora.py ...`).
+- **Verified fix:** Parse `--num-threads` (using a small pre-parser or `os.environ`) and set `OMP_NUM_THREADS`/`MKL_NUM_THREADS` **before** `import torch`, or export them in the shell command (`OMP_NUM_THREADS=14 MKL_NUM_THREADS=14 python scripts/train_lora.py ...`). -- COMPLETED
 
 ### 4. Incomplete seed control (non-reproducible runs)
 - **XGBoost analogy:** Forgetting `random_state=42` on `train_test_split` or sampling, so two runs give slightly different scores and you can't tell whether a change actually helped.

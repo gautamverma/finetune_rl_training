@@ -13,9 +13,22 @@ import sys
 import time
 from pathlib import Path
 
-import torch
+def _configure_env_thread_early(argv : list[str] | None = None) -> None:
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--num-threads", type=int, default=min(14, os.cpu_count() or 4))
+    known, _ = pre.parse_known_args(argv)
+    os.environ.setdefault("OMP_NUM_THREADS", str(known.num_threads))
+    os.environ.setdefault("MKL_NUM_THREADS", str(known.num_threads))
+    # Prevent Rust tokenizer worker pools from competing with PyTorch's OpenMP threads.
+    os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+
+if __name__ == '__main__':
+    _configure_env_thread_early()
+
+# Import the torch after setting up the thread
 from datasets import Dataset, load_dataset
 from huggingface_hub.errors import GatedRepoError, HfHubHTTPError, RepositoryNotFoundError
+import torch
 from peft import LoraConfig
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from trl import SFTConfig, SFTTrainer
@@ -173,16 +186,6 @@ def parse_args() -> argparse.Namespace:
     )
     return parser.parse_args()
 
-
-def configure_cpu_threads(num_threads: int) -> None:
-    # Cap threads at physical cores; hyperthreads cause cache contention on dense matmuls.
-    os.environ.setdefault("OMP_NUM_THREADS", str(num_threads))
-    os.environ.setdefault("MKL_NUM_THREADS", str(num_threads))
-    # Prevent Rust tokenizer worker pools from competing with PyTorch's OpenMP threads.
-    os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
-    torch.set_num_threads(num_threads)
-
-
 def load_raw_dataset(dataset_arg: str, split: str, max_samples: int) -> Dataset:
     local_path = Path(dataset_arg)
     if local_path.exists():
@@ -280,7 +283,7 @@ def prepare_text_dataset(
 
 def main() -> None:
     args = parse_args()
-    configure_cpu_threads(args.num_threads)
+    torch.set_num_threads(args.num_threads)
 
     # Broadwell Xeon lacks AVX512-BF16/AMX, so FP32 runs faster than emulated BF16 on AVX2/FMA.
     dtype = torch.bfloat16 if args.dtype == "bfloat16" else torch.float32
