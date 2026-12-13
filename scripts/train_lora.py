@@ -209,18 +209,20 @@ def apply_chat_template_safe(
     messages: list[dict[str, str]],
     enable_thinking: bool,
 ) -> str:
+    # It return the chat_template.jinja string as tokenize=False and return_t
+    # add_generation_prompt=True means it will add the <|assistant|> token at the end of the chat template.
     try:
         return tokenizer.apply_chat_template(
             messages,
             tokenize=False,
-            add_generation_prompt=False,
+            add_generation_prompt=True,
             enable_thinking=enable_thinking,
         )
     except TypeError:
         return tokenizer.apply_chat_template(
             messages,
             tokenize=False,
-            add_generation_prompt=False,
+            add_generation_prompt=True,
         )
 
 
@@ -235,12 +237,18 @@ def prepare_text_dataset(
     def to_text(example: dict) -> dict[str, str]:
         if "messages" in columns and example.get("messages"):
             messages = example["messages"]
+            prompt = messages[:-1]
+            completion = messages[-1]
             if has_chat_template:
-                text = apply_chat_template_safe(tokenizer, messages, enable_thinking)
+                text1 = apply_chat_template_safe(tokenizer, prompt, enable_thinking)
             else:
-                text = format_messages_fallback(messages, eos_token)
-            return {"text": text}
+                text1 = format_messages_fallback(messages, eos_token)
+            text2 = completion["content"] + (eos_token or "")
+            print("PROMPT: ", text1)
+            print("COMPLETION: ", text2)
+            return {"prompt": text1, "completion": text2}
 
+        # Currently this is not used to build the training samples
         if "instruction" in columns and "output" in columns:
             user_prompt = str(example["instruction"]).strip()
             extra_input = str(example.get("input") or "").strip()
@@ -343,7 +351,6 @@ def main() -> None:
         warmup_steps=args.warmup_steps,
         lr_scheduler_type="cosine",
         max_length=args.max_length,
-        dataset_text_field="text",
         packing=False,
         use_cpu=True,
         fp16=False,
@@ -358,6 +365,16 @@ def main() -> None:
         report_to="none",
         seed=args.seed,
     )
+
+    # Use the assitant reply to compute the loss
+    if {"prompt", "completion"}.issubset(set(train_ds.column_names)):
+        # Setting the dataset text field to completion is not right as model
+        # model will only take the completion and ignore the prompt field
+        sft_kwargs["completion_only_loss"] = True
+    else:
+        sft_kwargs["dataset_text_field"] = "text"
+        sft_kwargs["completion_only_loss"] = False
+
     if use_grad_ckpt:
         # Non-reentrant checkpointing ensures gradients flow into LoRA layers when base weights are frozen.
         sft_kwargs["gradient_checkpointing_kwargs"] = {"use_reentrant": False}
