@@ -1,0 +1,13 @@
+# Install CPU-only PyTorch first to avoid downloading multi-GB CUDA wheels:
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+# Then install the rest of the requirements:
+#   pip install -r requirements.txt
+
+transformers>=5.0.0
+peft>=0.15.0
+trl>=0.16.0
+datasets>=3.0.0
+accelerate>=1.0.0
+huggingface_hub>=0.30.0
+safetensors>=0.4.5
+sentencepiece>=0.2.0

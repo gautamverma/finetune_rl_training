@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+outputs/
+merged_model/
+*.gguf
+.DS_Store
